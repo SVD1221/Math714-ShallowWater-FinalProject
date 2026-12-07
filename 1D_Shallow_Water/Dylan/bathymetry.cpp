@@ -7,123 +7,104 @@ using namespace std;
 
 // g++ bathymetry.cpp -o bathymetry
 
+// Shallow Water equations with Bathymetry
+// h_t + (hu)_x = 0
+// (hu)_t + (huu + 0.5ghh)_x = -ghb_x
+// ICs: h(x, 0) = h_0 & u(x, 0) = u_0
+// BCs: periodic
+//
+// q = (h, hu),  F(q) = (hu, hu^2/h + 0.5 g h^2),  S(q) = (0, -g h b_x)
+// Lax-Friedrich:
+//   F_{j+1/2} = 0.5*(F_j + F_{j+1}) - 0.5 s_{j+1/2}*(q_{j+1} - q_j)
+//   q_j^{n+1} = q_j^n - dt/dx*(F_{j+1/2} - F_{j-1/2}) + dt*S_j
+
+const float g = 9.8;
+const float pi = 3.14159265f;
+
 void writeTo(ofstream *file, vector<float> *vec)
 {
-    for (int i = 0; i < (*vec).size(); i++){
+    for (int i = 0; i < (int)(*vec).size(); i++){
         *file << (*vec)[i] << " ";
     }
     *file << "\n";
 }
 
-// Shallow Water equations with Bathymetry
-// h_t + (hu)_x = 0
-// (hu)_t + (huu + 0.5ghh)_x = -ghb_x
-// ICs: h(x, 0) = h_0 & u(x, 0) = u_0   
-// BCs: periodic
-
-const float g = 9.8;
-const float pi = 3.1415;
-
-float speed(vector<float> q)
+float speed(const vector<float> &q)
 {
-    return abs(q[1]/q[0]) + sqrt(g*q[0]);
+    return fabs(q[1]/q[0]) + sqrt(g*q[0]); //fabs = floating-point abs
 }
 
-void solve(vector<float> h0, vector<float> u0, vector<float> b, int Geoid, float delta_x, float delta_t, int num_point, int iterations)
+// physical flux
+vector<float> flux(const vector<float> &q)
+{
+    return {q[1], q[1]*q[1]/q[0] + 0.5f*g*q[0]*q[0]};
+}
+
+void solve(vector<float> h0, vector<float> u0, vector<float> b, float delta_x, float delta_t, int num_point, int iterations)
 {
     const float nu = delta_t/delta_x;
 
-    vector<float> w(num_point, 0);
+    vector<float> w(num_point, 0);   // free surface h + b
     vector<float> u(num_point, 0);
 
-    vector<float> mass_flux(num_point);
-    vector<float> momentum_flux(num_point);
+    // curr_q[j] = {h, hu}
+    vector<vector<float>> curr_q(num_point, vector<float>(2));
+    vector<vector<float>> next_q(num_point, vector<float>(2));
+    vector<vector<float>> F_half(num_point, vector<float>(2));   // F_half[j] = F_{j+1/2}
 
     for (int j = 0; j < num_point; j++){
-        mass_flux[j] = h0[j]*u0[j];
-        momentum_flux[j] = h0[j]*u0[j]*u0[j] + 0.5*g*h0[j]*h0[j];
+        curr_q[j] = {h0[j], h0[j]*u0[j]};
     }
 
-    vector<vector<float>> curr_q = {h0, mass_flux};
-    vector<vector<float>> next_q(2, vector<float>(num_point, 0));
-    vector<vector<float>> curr_F = {mass_flux, momentum_flux};
-    vector<vector<float>> next_F(2, vector<float>(num_point, 0));
+    // save bathymetry
+    ofstream bfile("output/bathy.txt");
+    writeTo(&bfile, &b);
 
-    for (int n = 0; n < iterations; n++){
-        ofstream file;
-        file.open("output/bathymetry/lax_friedrich" + std::to_string(n) + ".txt");
-
+    for (int n = 0; n <= iterations; n++){
+        // write to file
         for (int j = 0; j < num_point; j++){
-            w[j] = curr_q[0][j] + b[j] + Geoid;
-            u[j] = curr_q[1][j]/curr_q[0][j];
+            w[j] = curr_q[j][0] + b[j];
+            u[j] = curr_q[j][1]/curr_q[j][0];
         }
-
+        ofstream file("output/bathymetry/lax_friedrich" + to_string(n) + ".txt");
         writeTo(&file, &w);
         writeTo(&file, &u);
         file.close();
 
-        //lax-friedrich
-        vector<vector<float>> F_pos_half(2, vector<float>(num_point, 0));
-        vector<vector<float>> F_neg_half(2, vector<float>(num_point, 0));
+        if (n == iterations) break;
 
-        for (int j = 0; j < num_point; j++) {
-            float s_pos_half = max(speed({curr_q[0][(j+1)%num_point], curr_q[1][(j+1)%num_point]}), speed({curr_q[0][j], curr_q[1][j]}));
-            float u_pos_diff = curr_q[1][(j+1)%num_point]/curr_q[0][(j+1)%num_point] - curr_q[1][j]/curr_q[0][j];
-
-            F_pos_half[0][j] = 0.5*(curr_F[0][(j+1)%num_point] - curr_F[0][j]) - 0.5*s_pos_half*u_pos_diff;
-            F_pos_half[1][j] = 0.5*(curr_F[1][(j+1)%num_point] - curr_F[1][j]) - 0.5*s_pos_half*u_pos_diff;
-
-            float s_neg_half = max(speed({curr_q[0][j], curr_q[1][j]}), speed({curr_q[0][(j-1+num_point)%num_point], curr_q[1][(j-1+num_point)%num_point]}));
-            float u_neg_diff = curr_q[1][j]/curr_q[0][j] - curr_q[1][(j-1+num_point)%num_point]/curr_q[0][(j-1+num_point)%num_point];
-            
-            F_neg_half[0][j] = 0.5*(curr_F[0][j] - curr_F[0][(j-1+num_point)%num_point]) - 0.5*s_neg_half*u_neg_diff;
-            F_neg_half[1][j] = 0.5*(curr_F[1][j] - curr_F[1][(j-1+num_point)%num_point]) - 0.5*s_neg_half*u_neg_diff;
+        // numerical fluxes at the interfaces j+1/2 with periodic domain
+        for (int j = 0; j < num_point; j++){
+            int j_right = (j+1)%num_point;
+            float s = max(speed(curr_q[j]), speed(curr_q[j_right]));
+            vector<float> Fj  = flux(curr_q[j]);
+            vector<float> Fj_right = flux(curr_q[j_right]);
+            for (int k = 0; k < 2; k++){
+                F_half[j][k] = 0.5f*(Fj[k] + Fj_right[k]) - 0.5f*s*(curr_q[j_right][k] - curr_q[j][k]);
+            }
         }
 
-        for (int j = 0; j < num_point; j++) {
-            float ghbM1 = g*curr_q[0][(j-1+(j+1)%num_point)%num_point]*b[(j-1+(j+1)%num_point)%num_point];
-            float ghb0 = g*curr_q[0][j]*b[j];
-            float ghbP1 = g*curr_q[0][(j+1)%num_point]*b[(j+1)%num_point];
+        // update
+        for (int j = 0; j < num_point; j++){
+            int j_left = (j-1+num_point)%num_point;
 
-            next_q[0][j] = curr_q[0][j] - nu*(F_pos_half[0][j] - F_neg_half[0][j] + ghbP1- ghb0);
-            next_q[1][j] = curr_q[1][j] - nu*(F_pos_half[1][j] - F_neg_half[1][j] + ghb0 - ghbM1);
+            float b_x = (b[(j+1)%num_point] - b[j_left])/(2*delta_x);    // centered difference
+            float force = g*curr_q[j][0]*b_x;
+
+            next_q[j][0] = curr_q[j][0] - nu*(F_half[j][0] - F_half[j_left][0]);
+            next_q[j][1] = curr_q[j][1] - nu*(F_half[j][1] - F_half[j_left][1]) - delta_t*force;
         }
 
-        for (int j = 0; j < num_point; j++) {
-            next_F[0][j] = next_q[1][j];
-            next_F[1][j] = next_q[1][j]*next_q[1][j]/next_q[0][j] + 0.5*g*next_q[0][j]*next_q[0][j];
-        }
-
-        // Update step
-        for (int j = 0; j < num_point; j++) {
-            curr_q[0][j] = next_q[0][j];
-            curr_q[1][j] = next_q[1][j];
-
-            curr_F[0][j] = next_F[0][j];
-            curr_F[1][j] = next_F[1][j];
-        }
+        curr_q = next_q;
     }
-
-    ofstream file;
-    file.open("output/bathymetry/lax_friedrich" + std::to_string(iterations) + ".txt");
-
-    for (int j = 0; j < num_point; j++){
-        w[j] = curr_q[0][j] + b[j] + Geoid;
-        u[j] = curr_q[1][j]/curr_q[0][j];
-    }
-
-    writeTo(&file, &w);
-    writeTo(&file, &u);
-    file.close();
 }
 
 int main()
 {
-    const int N = 10;
+    const int N = 200;
     const int T = 2000;
-    const float delta_x = 1./(N-1);
-    const float delta_t = 0.0005;
-    const int G = 1;
+    const float delta_x = 1./N;          // periodic grid: N points, x = 0 and x = 1 are the same point
+    const float delta_t = 0.0005;        // need dt*max(|u|+c)/dx <= 1
 
     vector<float> w0(N);
     vector<float> u0(N);
@@ -132,15 +113,19 @@ int main()
 
     for (int j = 0; j < N; j++){
         float x = j*delta_x;
-        // w0[j] = 4.0*x*(1-x);            // symmetric IC
-        w0[j] = 6.75*x*x*(1-x)/2;       // asymmetric IC
-        b[j] = 0.25*sin(pi*x) - G;
-        h0[j] = w0[j] - b[j];
+        w0[j] = 3.0*x*(1-x)+1;                                    // symmetric IC
+        // w0[j] = 6.0*x*x*(1-x)+1;                               // asymmetric IC 
+        // b[j] = 0.25*sin(pi*x);                                   // bathy1
+        // b[j] = x*sin(pi*x);                                      // bathy2
+        // b[j] = x*fabs(sin(3*pi*x));                              // bathy3
+        // b[j] = 250*x*x*(x-(1/2.))*(x-(1/2.))*(x-1)*(x-1);        // bathy4
+        b[j] = 250*x*x*(x-(3/7.))*(x-(3/7.))*(x-1)*(x-1);           // bathy5
+        h0[j] = w0[j] - b[j];            
 
         u0[j] = 0;
     }
 
-    solve(h0, u0, b, G, delta_x, delta_t, N, T);
+    solve(h0, u0, b, delta_x, delta_t, N, T);
 
     return 0;
 }

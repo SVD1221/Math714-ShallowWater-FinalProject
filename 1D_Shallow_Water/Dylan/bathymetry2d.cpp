@@ -15,8 +15,8 @@ using namespace std;
 // BCs: periodic
 //
 // q = (h, hu, hv)
-// F(q) = (hu, hu^2/h + 0.5 g h^2, huhv/h)       (x flux)
-// G(q) = (hv, huhv/h, hv^2/h + 0.5 g h^2)       (y flux)
+// F(q) = (hu, hu^2/h + 0.5 g h^2, huhv/h)
+// G(q) = (hv, huhv/h, hv^2/h + 0.5 g h^2)
 // Lax-Friedrich:
 //   F_{i+1/2,j} = 0.5*(F_ij + F_i+1,j) - 0.5 s_x*(q_i+1,j - q_ij)
 //   G_{i,j+1/2} = 0.5*(G_ij + G_i,j+1) - 0.5 s_y*(q_i,j+1 - q_ij)
@@ -47,7 +47,6 @@ float speed_y(const vector<float> &q) {
     return fabs(q[2]/q[0]) + sqrt(g*q[0]); 
 }
 
-// physical fluxes
 vector<float> flux_x(const vector<float> &q)
 {
     return {q[1], q[1]*q[1]/q[0] + 0.5f*g*q[0]*q[0], q[1]*q[2]/q[0]};
@@ -104,7 +103,7 @@ void solve(vector<float> h0, vector<float> u0, vector<float> v0, vector<float> b
 
         if (n == iterations) break;
 
-        // numerical fluxes at the interfaces j+1/2 and i+1/2 with periodic domain
+        // numerical fluxes at the interfaces
         for (int j = 0; j < Ny; j++){
             for (int i = 0; i < Nx; i++){
                 int p  = idx(i, j, Nx, Ny);
@@ -155,11 +154,11 @@ int main()
 {
     const int Nx = 100;
     const int Ny = 100;
-    const int T = 1000;
-    const int output_every = 10;          // write every Nth step to file
+    const int T = 2000;
+    const int output_every = 10;         
     const float delta_x = 1./Nx;          
     const float delta_y = 1./Ny;
-    const float delta_t = 0.0005;         // need dt*(s_x/dx + s_y/dy) < 1
+    const float delta_t = 0.0005;         // meet cfl condition dt*(s_x/dx + s_y/dy) <= 1
 
     vector<float> w0(Nx*Ny);
     vector<float> u0(Nx*Ny);
@@ -174,8 +173,8 @@ int main()
             float y = j*delta_y;
 
             float r2 = (x - 0.3)*(x - 0.3) + (y - 0.5)*(y - 0.5);
-            w0[p] = 0.5*exp(-r2/(2*0.08*0.08));
-            b[p] = 0.5*sin(pi*x)*sin(pi*y) - 1;   
+            w0[p] = -0.5*exp(-100*r2);
+            b[p] = x*y*sin(pi*x)*sin(pi*y)-1;
             h0[p] = w0[p] - b[p];
 
             u0[p] = 0;

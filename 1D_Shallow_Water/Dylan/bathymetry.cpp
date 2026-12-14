@@ -19,7 +19,7 @@ using namespace std;
 //   q_j^{n+1} = q_j^n - dt/dx*(F_{j+1/2} - F_{j-1/2}) + dt*S_j
 
 const float g = 9.8;
-const float pi = 3.14159265f;
+const float pi = 3.14159265;
 
 void writeTo(ofstream *file, vector<float> *vec)
 {
@@ -34,7 +34,6 @@ float speed(const vector<float> &q)
     return fabs(q[1]/q[0]) + sqrt(g*q[0]); //fabs = floating-point abs
 }
 
-// physical flux
 vector<float> flux(const vector<float> &q)
 {
     return {q[1], q[1]*q[1]/q[0] + 0.5f*g*q[0]*q[0]};
@@ -73,14 +72,14 @@ void solve(vector<float> h0, vector<float> u0, vector<float> b, float delta_x, f
 
         if (n == iterations) break;
 
-        // numerical fluxes at the interfaces j+1/2 with periodic domain
+        // numerical fluxes at the interfaces
         for (int j = 0; j < num_point; j++){
             int j_right = (j+1)%num_point;
             float s = max(speed(curr_q[j]), speed(curr_q[j_right]));
             vector<float> Fj  = flux(curr_q[j]);
             vector<float> Fj_right = flux(curr_q[j_right]);
             for (int k = 0; k < 2; k++){
-                F_half[j][k] = 0.5f*(Fj[k] + Fj_right[k]) - 0.5f*s*(curr_q[j_right][k] - curr_q[j][k]);
+                F_half[j][k] = .5*(Fj[k] + Fj_right[k]) - .5*s*(curr_q[j_right][k] - curr_q[j][k]);
             }
         }
 
@@ -88,11 +87,11 @@ void solve(vector<float> h0, vector<float> u0, vector<float> b, float delta_x, f
         for (int j = 0; j < num_point; j++){
             int j_left = (j-1+num_point)%num_point;
 
-            float b_x = (b[(j+1)%num_point] - b[j_left])/(2*delta_x);    // centered difference
-            float force = g*curr_q[j][0]*b_x;
+            float b_x = (b[(j+1)%num_point] - b[j_left])/2/delta_x;    // centered difference
+            float force = -g*curr_q[j][0]*b_x;
 
             next_q[j][0] = curr_q[j][0] - nu*(F_half[j][0] - F_half[j_left][0]);
-            next_q[j][1] = curr_q[j][1] - nu*(F_half[j][1] - F_half[j_left][1]) - delta_t*force;
+            next_q[j][1] = curr_q[j][1] - nu*(F_half[j][1] - F_half[j_left][1]) + delta_t*force;
         }
 
         curr_q = next_q;
@@ -103,8 +102,8 @@ int main()
 {
     const int N = 200;
     const int T = 2000;
-    const float delta_x = 1./N;          // periodic grid: N points, x = 0 and x = 1 are the same point
-    const float delta_t = 0.0005;        // need dt*max(|u|+c)/dx <= 1
+    const float delta_x = 1./N;          
+    const float delta_t = 0.0005;        // meet cfl condition -- dt*max(|u|+c)/dx <= 1
 
     vector<float> w0(N);
     vector<float> u0(N);
@@ -117,9 +116,9 @@ int main()
         // w0[j] = 6.0*x*x*(1-x)+1;                               // asymmetric IC 
         // b[j] = 0.25*sin(pi*x);                                   // bathy1
         // b[j] = x*sin(pi*x);                                      // bathy2
-        // b[j] = x*fabs(sin(3*pi*x));                              // bathy3
+        b[j] = x*fabs(sin(3*pi*x));                              // bathy3
         // b[j] = 250*x*x*(x-(1/2.))*(x-(1/2.))*(x-1)*(x-1);        // bathy4
-        b[j] = 250*x*x*(x-(3/7.))*(x-(3/7.))*(x-1)*(x-1);           // bathy5
+        // b[j] = 250*x*x*(x-(3/7.))*(x-(3/7.))*(x-1)*(x-1);           // bathy5
         h0[j] = w0[j] - b[j];            
 
         u0[j] = 0;

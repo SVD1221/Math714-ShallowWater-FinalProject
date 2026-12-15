@@ -1,49 +1,51 @@
 """
-Numerical Investigation of Soliton Dynamics in the
-Korteweg-de Vries (KdV) Equation
+KdV soliton study (Section 2, one-dimensional case):
+finite differences in space, RK4 in time (method of lines).
 
-This script investigates numerical solutions of the KdV equation
+    u_t + 6 u u_x + u_xxx = 0        on a periodic domain [-L/2, L/2)
 
-    u_t + 6*u*u_x + u_xxx = 0
+Exact one-soliton solution:
+    u(x,t) = (c/2) sech^2( (sqrt(c)/2) (x - x0 - c t) )
 
-on a periodic spatial domain using a finite-difference
-discretization and the classical fourth-order Runge-Kutta
-(RK4) method for time integration.
+Spatial discretization (second order, periodic):
+    nonlinear term  6 u u_x  ->  (u_{j+1} + u_j + u_{j-1}) (u_{j+1} - u_{j-1}) / dx
+        (Zabusky-Kruskal average; the semi-discrete system conserves sum(u) and sum(u^2))
+    dispersive term u_xxx    ->  (u_{j+2} - 2u_{j+1} + 2u_{j-1} - u_{j-2}) / (2 dx^3)
 
-The numerical experiments focus on three aspects:
+Time integration: classical RK4 with dt = r * dx^3, r = 0.4
+(inside the RK4 stability limit r* = 4 sqrt(2) / (3 sqrt(3)) ~= 1.09).
 
-1. Convergence Analysis
-   Evaluate numerical accuracy by comparing the computed
-   single-soliton solution with the analytical solution.
+Studies (as in the report)
+    1. Accuracy and convergence of a single soliton   -> Table 1, Figures 1 and 2
+    2. Two-soliton collision and phase shifts          -> Table 2, Figure 3
+    Conservation of sum(u) dx and sum(u^2) dx is recorded in every run.
 
-2. Numerical Stability
-   Investigate the timestep restrictions of the explicit
-   RK4 method and compare its stability with forward Euler.
+Outputs (saved next to this script, PDF and PNG):
+    fig1_profile_error, fig2_convergence, fig3_collision, results_kdv.json
 
-3. Soliton Interaction
-   Simulate the interaction of two solitons and examine
-   their phase shifts in comparison with theoretical predictions.
-
+Run:  python3 kdv_soliton.py           full run, about 2 minutes
+      python3 kdv_soliton.py --quick   skips the slowest grid, about 20 seconds
 """
 
 import json
 import os
+import sys
 import time
- 
+
 import numpy as np
 import matplotlib
 import matplotlib.ticker
- 
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
- 
+
 OUT = os.path.dirname(os.path.abspath(__file__))
-R_LINEAR = 4.0 * np.sqrt(2.0) / (3.0 * np.sqrt(3.0))  # ~1.089
- 
+QUICK = "--quick" in sys.argv  # skip the slow dx=0.025 run
+
 # Colors (reference categorical palette, light mode) and ink
 C1, C2, C3 = "#2a78d6", "#eb6834", "#1baf7a"
 INK, INK2, GRID = "#0b0b0b", "#52514e", "#d9d8d4"
- 
+
 plt.rcParams.update({
     "font.size": 9, "axes.labelsize": 9, "axes.titlesize": 9,
     "legend.fontsize": 8, "xtick.labelsize": 8, "ytick.labelsize": 8,
@@ -54,46 +56,50 @@ plt.rcParams.update({
     "lines.linewidth": 1.5, "legend.frameon": False,
     "savefig.dpi": 200, "savefig.bbox": "tight",
 })
- 
- 
+
+
 # ----------------------------------------------------------------------------
 # Core numerics
 # ----------------------------------------------------------------------------
+def save(fig, name):
+    for ext in ("pdf", "png"):
+        path = os.path.join(OUT, f"{name}.{ext}")
+        fig.savefig(path)
+    print(f"   -> saved figure {os.path.join(OUT, name)}.pdf / .png", flush=True)
+    plt.close(fig)
+
+
 def make_grid(L, dx):
     N = int(round(L / dx))
     x = -L / 2 + dx * np.arange(N)
     return x, N
- 
- 
+
+
 def wrap(xi, L):
     return (xi + L / 2) % L - L / 2
- 
- 
+
+
 def soliton(x, t, c, x0, L):
     xi = wrap(x - x0 - c * t, L)
     return 0.5 * c / np.cosh(0.5 * np.sqrt(c) * xi) ** 2
- 
- 
+
+
 def rhs(u, dx):
     p = np.concatenate((u[-2:], u, u[:2]))
     um2, um1, u0, up1, up2 = p[:-4], p[1:-3], p[2:-2], p[3:-1], p[4:]
     nonlin = (up1 + u0 + um1) * (up1 - um1) / dx          # = 6 u u_x (ZK form)
     disp = (up2 - 2.0 * up1 + 2.0 * um1 - um2) / (2.0 * dx ** 3)
     return -nonlin - disp
- 
- 
+
+
 def rk4_step(u, dt, dx):
     k1 = rhs(u, dx)
     k2 = rhs(u + 0.5 * dt * k1, dx)
     k3 = rhs(u + 0.5 * dt * k2, dx)
     k4 = rhs(u + dt * k3, dx)
     return u + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
- 
- 
-def euler_step(u, dt, dx):
-    return u + dt * rhs(u, dx)
- 
- 
+
+
 def integrate(u, dx, T, r, stepper=rk4_step, snap_every=None):
     """Integrate to time T with dt <= r dx^3 (adjusted to land exactly on T)."""
     n = int(np.ceil(T / (r * dx ** 3)))
@@ -107,12 +113,12 @@ def integrate(u, dx, T, r, stepper=rk4_step, snap_every=None):
         if snap_every is not None and k % k_snap == 0:
             snaps.append(u.copy()); times.append(k * dt)
     return u, dt, n, (np.array(times), np.array(snaps))
- 
- 
+
+
 def invariants(u, dx):
     return dx * u.sum(), dx * (u ** 2).sum()
- 
- 
+
+
 def peaks(u, x, dx, L, thresh):
     """Local maxima above thresh, refined by parabolic interpolation."""
     um1, up1 = np.roll(u, 1), np.roll(u, -1)
@@ -124,15 +130,16 @@ def peaks(u, x, dx, L, thresh):
         s = 0.5 * (a - c) / denom if denom != 0 else 0.0
         out.append((wrap(x[j] + s * dx, L), b - 0.25 * (a - c) * s))
     return sorted(out, key=lambda p: -p[1])  # tallest first
- 
- 
+
+
 # ----------------------------------------------------------------------------
 # Study 1: accuracy and convergence of a single soliton
 # ----------------------------------------------------------------------------
 def study_convergence():
     L, c, x0, T, r = 40.0, 4.0, -10.0, 5.0, 0.4
     rows, profiles = [], {}
-    for dx in [0.2, 0.1, 0.05, 0.025]:
+    for dx in ([0.2, 0.1, 0.05] if QUICK else [0.2, 0.1, 0.05, 0.025]):
+        print(f"[conv] running dx={dx} ..." + (" (slowest run, ~1 min)" if dx == 0.025 else ""), flush=True)
         x, N = make_grid(L, dx)
         u0 = soliton(x, 0.0, c, x0, L)
         M0, E0 = invariants(u0, dx)
@@ -157,7 +164,7 @@ def study_convergence():
               f"pos_err={rows[-1]['peak_pos_err']:+.3e} ({wall:.1f}s)")
     for i in range(1, len(rows)):
         rows[i]["order_L2"] = float(np.log(rows[i - 1]["L2"] / rows[i]["L2"]) / np.log(2))
- 
+
     # Figure 1: profiles and pointwise error
     fig, ax = plt.subplots(1, 2, figsize=(6.6, 2.5))
     x, _, ue = profiles[0.2]
@@ -173,8 +180,8 @@ def study_convergence():
     ax[1].set_xlim(5, 15); ax[1].set_xlabel("$x$"); ax[1].set_ylabel("$u - u_{\\mathrm{exact}}$")
     ax[1].set_title("(b) Pointwise error at $t=5$", loc="left")
     ax[1].legend(loc="upper right")
-    fig.tight_layout(); fig.savefig(os.path.join(OUT, "fig1_profile_error.pdf")); plt.close(fig)
- 
+    fig.tight_layout(); save(fig, "fig1_profile_error")
+
     # Figure 2: convergence
     fig, ax = plt.subplots(figsize=(3.4, 2.6))
     dxs = np.array([rw["dx"] for rw in rows]); e2 = np.array([rw["L2"] for rw in rows])
@@ -185,68 +192,34 @@ def study_convergence():
     ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
     ax.set_xlabel(r"$\Delta x$"); ax.set_ylabel(r"$\|u-u_{\mathrm{exact}}\|_{2}$ at $t=5$")
     ax.legend(loc="upper left")
-    fig.tight_layout(); fig.savefig(os.path.join(OUT, "fig2_convergence.pdf")); plt.close(fig)
+    fig.tight_layout(); save(fig, "fig2_convergence")
     return rows
- 
- 
+
+
 # ----------------------------------------------------------------------------
-# Study 2: stiffness and the time-step limit
-# ----------------------------------------------------------------------------
-def blows_up(dx, r, stepper, nsteps=20000, L=40.0, c=4.0):
-    x, _ = make_grid(L, dx)
-    u = soliton(x, 0.0, c, -10.0, L)
-    dt = r * dx ** 3
-    for k in range(nsteps):
-        u = stepper(u, dt, dx)
-        if k % 200 == 0 and (not np.all(np.isfinite(u)) or np.max(np.abs(u)) > 10.0):
-            return True, k
-    return (not np.all(np.isfinite(u)) or np.max(np.abs(u)) > 10.0), nsteps
- 
- 
-def study_stability():
-    rows = []
-    for dx in [0.2, 0.1, 0.05]:
-        lo, hi = 0.5, 2.0
-        for _ in range(12):  # bisection on r = dt/dx^3
-            mid = 0.5 * (lo + hi)
-            if blows_up(dx, mid, rk4_step)[0]:
-                hi = mid
-            else:
-                lo = mid
-        rows.append(dict(dx=dx, r_crit=round(0.5 * (lo + hi), 4),
-                         r_linear=round(float(R_LINEAR), 4)))
-        print(f"[stab] dx={dx}: empirical r* = {rows[-1]['r_crit']}  (linear theory {R_LINEAR:.4f})")
-    fe = []
-    for r in [0.1, 0.5]:
-        bu, k = blows_up(0.1, r, euler_step)
-        fe.append(dict(dx=0.1, r=r, blew_up=bool(bu), step=int(k)))
-        print(f"[stab] forward Euler dx=0.1 r={r}: blew_up={bu} at step {k}")
-    return rows, fe
- 
- 
-# ----------------------------------------------------------------------------
-# Study 3: two-soliton collision and phase shift
+# Study 2: two-soliton collision and phase shift
 # ----------------------------------------------------------------------------
 def study_collision():
+    print("[coll] running two-soliton collision ...", flush=True)
     L, dx, r, T = 80.0, 0.1, 0.4, 12.0
     k1, k2 = 1.0, 0.6
     c1, c2 = 4 * k1 ** 2, 4 * k2 ** 2
     x1, x2 = -30.0, -15.0
     x, N = make_grid(L, dx)
- 
+
     u0 = soliton(x, 0, c1, x1, L) + soliton(x, 0, c2, x2, L)
     M0, E0 = invariants(u0, dx)
     u, dt, n, (tt, snaps) = integrate(u0.copy(), dx, T, r, snap_every=0.1)
     M1, E1 = invariants(u, dx)
     pk = peaks(u, x, dx, L, 0.2)[:2]
     (xa, ampa), (xb, ampb) = pk
- 
+
     # single-soliton reference runs on the same grid (cancels numerical speed error)
     ua, *_ = integrate(soliton(x, 0, c1, x1, L), dx, T, r)
     ub, *_ = integrate(soliton(x, 0, c2, x2, L), dx, T, r)
     xa_ref = peaks(ua, x, dx, L, 0.2)[0][0]
     xb_ref = peaks(ub, x, dx, L, 0.2)[0][0]
- 
+
     th = np.log((k1 + k2) / (k1 - k2))
     res = dict(
         kappa1=k1, kappa2=k2, c1=c1, c2=c2, dx=dx, dt=dt, steps=n,
@@ -261,7 +234,7 @@ def study_collision():
         energy_drift=float(abs(E1 - E0) / abs(E0)),
     )
     print("[coll]", json.dumps(res, indent=1))
- 
+
     # Figure 3: space-time plot and snapshots
     fig, ax = plt.subplots(1, 2, figsize=(6.6, 2.7))
     im = ax[0].imshow(snaps, origin="lower", aspect="auto", cmap="Blues",
@@ -279,16 +252,15 @@ def study_collision():
     ax[1].set_xlim(-35, 25); ax[1].set_xlabel("$x$"); ax[1].set_ylabel("$u$")
     ax[1].set_title("(b) Snapshots", loc="left")
     ax[1].legend(loc="upper left")
-    fig.tight_layout(); fig.savefig(os.path.join(OUT, "fig3_collision.pdf")); plt.close(fig)
+    fig.tight_layout(); save(fig, "fig3_collision")
     return res
- 
- 
+
+
 if __name__ == "__main__":
+    print(f"Output folder: {OUT}", flush=True)
     results = {}
     results["convergence"] = study_convergence()
-    results["stability_rk4"], results["stability_euler"] = study_stability()
     results["collision"] = study_collision()
-    with open(os.path.join(OUT, "results.json"), "w") as f:
+    with open(os.path.join(OUT, "results_kdv.json"), "w") as f:
         json.dump(results, f, indent=2)
-    print("done")
-    
+    print(f"done. Figures and results_kdv.json are in {OUT}")
